@@ -333,7 +333,7 @@ def startup_init():
 
         # 3b. Ensure Channel 11 (app version) and Channel 712014 (pyezen portal) have initial feeds if empty
         if not db.query(models.Feed).filter(models.Feed.channel_id == 11).first():
-            db.add(models.Feed(channel_id=11, field1="3.44.5"))
+            db.add(models.Feed(channel_id=11, field1="3.44.8"))
             db.commit()
         if not db.query(models.Feed).filter(models.Feed.channel_id == 712014).first():
             db.add(models.Feed(channel_id=712014, field1="smartwater: admin,tita o khalo,yousvin8"))
