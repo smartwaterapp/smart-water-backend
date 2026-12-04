@@ -847,6 +847,24 @@ class WhatsAppQueueRequest(BaseModel):
 def queue_whatsapp_relay(req: WhatsAppQueueRequest):
     if not req.phone.strip() or not req.message.strip():
         raise HTTPException(status_code=400, detail="phone and message required")
+
+    # 1. Try internal Render Baileys Gateway (port 3001) if running & connected
+    try:
+        import urllib.request
+        payload = json.dumps({"phone": req.phone.strip(), "message": req.message}).encode("utf-8")
+        http_req = urllib.request.Request(
+            "http://127.0.0.1:3001/api/send",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(http_req, timeout=8) as resp:
+            if resp.status == 200:
+                return {"status": "sent_cloud_baileys", "pending": len(_WA_RELAY_QUEUE)}
+    except Exception:
+        pass
+
+    # 2. Fallback to relay queue for PC Baileys poller
     _WA_RELAY_QUEUE.append({
         "phone": req.phone.strip(),
         "message": req.message,
@@ -855,6 +873,38 @@ def queue_whatsapp_relay(req: WhatsAppQueueRequest):
     if len(_WA_RELAY_QUEUE) > 100:
         del _WA_RELAY_QUEUE[:-100]
     return {"status": "queued", "pending": len(_WA_RELAY_QUEUE)}
+
+@app.get("/api/whatsapp/gateway-status", tags=["WhatsApp"])
+def get_whatsapp_gateway_status():
+    try:
+        import urllib.request
+        with urllib.request.urlopen("http://127.0.0.1:3001/api/status", timeout=3) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        return {"ready": False, "status": f"Gateway offline ({e})", "qrImage": None}
+
+@app.get("/whatsapp/qr", response_class=HTMLResponse, tags=["WhatsApp"])
+def whatsapp_qr_page():
+    return """<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Smart Water WhatsApp QR</title>
+<style>body{font-family:sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px;max-width:420px;width:100%;text-align:center;}
+img{background:#fff;padding:10px;border-radius:12px;max-width:260px;margin-top:12px;}
+.badge{display:inline-block;padding:5px 12px;border-radius:20px;font-size:13px;font-weight:bold;background:#0f172a;color:#38bdf8;margin-top:8px;}</style></head>
+<body><div class="card"><h2>📱 ربط واتساب السحابي (Render)</h2>
+<div id="st" class="badge">جاري الفحص...</div><div id="qr"></div></div>
+<script>
+async function refresh(){
+  try{
+    const r = await fetch('/api/whatsapp/gateway-status');
+    const d = await r.json();
+    document.getElementById('st').innerText = d.ready ? ('✅ متصل: ' + d.phone) : ('⏳ ' + d.status);
+    document.getElementById('qr').innerHTML = (!d.ready && d.qrImage) ? ('<img src="'+d.qrImage+'" alt="QR">') : '';
+  }catch(e){ document.getElementById('st').innerText = '⚠️ تعذر الاتصال'; }
+}
+refresh(); setInterval(refresh, 4000);
+</script></body></html>"""
 
 @app.get("/api/whatsapp/pending", tags=["WhatsApp"])
 def drain_whatsapp_relay():
