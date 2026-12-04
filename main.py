@@ -837,6 +837,31 @@ def get_whatsapp_logs(limit: int = 50, db: Session = Depends(get_db)):
         "created_at": l.created_at.isoformat() + "Z" if l.created_at else None
     } for l in logs]
 
+_WA_RELAY_QUEUE: List[dict] = []
+
+class WhatsAppQueueRequest(BaseModel):
+    phone: str
+    message: str
+
+@app.post("/api/whatsapp/queue", tags=["WhatsApp"])
+def queue_whatsapp_relay(req: WhatsAppQueueRequest):
+    if not req.phone.strip() or not req.message.strip():
+        raise HTTPException(status_code=400, detail="phone and message required")
+    _WA_RELAY_QUEUE.append({
+        "phone": req.phone.strip(),
+        "message": req.message,
+        "created_at": datetime.utcnow().isoformat() + "Z",
+    })
+    if len(_WA_RELAY_QUEUE) > 100:
+        del _WA_RELAY_QUEUE[:-100]
+    return {"status": "queued", "pending": len(_WA_RELAY_QUEUE)}
+
+@app.get("/api/whatsapp/pending", tags=["WhatsApp"])
+def drain_whatsapp_relay():
+    items = list(_WA_RELAY_QUEUE)
+    _WA_RELAY_QUEUE.clear()
+    return {"messages": items}
+
 
 # ==========================================
 # 📡 Wireless OTA Firmware Endpoints (ESP8266)
