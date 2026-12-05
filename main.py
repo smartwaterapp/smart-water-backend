@@ -457,6 +457,7 @@ def update_channel(
     field8: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
+    _keep_wa_gateway_awake()
     try:
         channel = db.query(models.Channel).filter(models.Channel.write_api_key == api_key).first()
         if not channel:
@@ -876,6 +877,7 @@ def queue_whatsapp_relay(req: WhatsAppQueueRequest):
 
 @app.get("/api/whatsapp/gateway-status", tags=["WhatsApp"])
 def get_whatsapp_gateway_status():
+    _keep_wa_gateway_awake()
     try:
         import urllib.request
         with urllib.request.urlopen("http://127.0.0.1:3001/api/status", timeout=3) as resp:
