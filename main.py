@@ -839,6 +839,23 @@ def get_whatsapp_logs(limit: int = 50, db: Session = Depends(get_db)):
     } for l in logs]
 
 _WA_RELAY_QUEUE: List[dict] = []
+WA_GATEWAY_URL = os.environ.get("WA_GATEWAY_URL", "https://smart-water-backend-1.onrender.com").rstrip("/")
+_LAST_WA_PING_TS = 0.0
+
+def _keep_wa_gateway_awake():
+    global _LAST_WA_PING_TS
+    import time, threading, urllib.request
+    now = time.time()
+    if now - _LAST_WA_PING_TS < 300:
+        return
+    _LAST_WA_PING_TS = now
+    def _ping():
+        try:
+            with urllib.request.urlopen(f"{WA_GATEWAY_URL}/api/status", timeout=5) as _:
+                pass
+        except Exception:
+            pass
+    threading.Thread(target=_ping, daemon=True).start()
 
 class WhatsAppQueueRequest(BaseModel):
     phone: str
@@ -849,17 +866,17 @@ def queue_whatsapp_relay(req: WhatsAppQueueRequest):
     if not req.phone.strip() or not req.message.strip():
         raise HTTPException(status_code=400, detail="phone and message required")
 
-    # 1. Try internal Render Baileys Gateway (port 3001) if running & connected
+    # 1. Forward to Cloud Baileys Gateway (smart-water-backend-1.onrender.com)
     try:
         import urllib.request
         payload = json.dumps({"phone": req.phone.strip(), "message": req.message}).encode("utf-8")
         http_req = urllib.request.Request(
-            "http://127.0.0.1:3001/api/send",
+            f"{WA_GATEWAY_URL}/api/send",
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(http_req, timeout=8) as resp:
+        with urllib.request.urlopen(http_req, timeout=10) as resp:
             if resp.status == 200:
                 return {"status": "sent_cloud_baileys", "pending": len(_WA_RELAY_QUEUE)}
     except Exception:
@@ -877,10 +894,9 @@ def queue_whatsapp_relay(req: WhatsAppQueueRequest):
 
 @app.get("/api/whatsapp/gateway-status", tags=["WhatsApp"])
 def get_whatsapp_gateway_status():
-    _keep_wa_gateway_awake()
     try:
         import urllib.request
-        with urllib.request.urlopen("http://127.0.0.1:3001/api/status", timeout=3) as resp:
+        with urllib.request.urlopen(f"{WA_GATEWAY_URL}/api/status", timeout=5) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         return {"ready": False, "status": f"Gateway offline ({e})", "qrImage": None}
