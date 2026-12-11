@@ -333,7 +333,7 @@ def startup_init():
 
         # 3b. Ensure Channel 11 (app version) and Channel 712014 (pyezen portal) have initial feeds if empty
         if not db.query(models.Feed).filter(models.Feed.channel_id == 11).first():
-            db.add(models.Feed(channel_id=11, field1="3.44.9"))
+            db.add(models.Feed(channel_id=11, field1="3.44.11"))
             db.commit()
         if not db.query(models.Feed).filter(models.Feed.channel_id == 712014).first():
             db.add(models.Feed(channel_id=712014, field1="smartwater: admin,tita o khalo,yousvin8"))
@@ -900,6 +900,35 @@ def get_whatsapp_gateway_status():
             return json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         return {"ready": False, "status": f"Gateway offline ({e})", "qrImage": None}
+
+WA_BACKUP_KEY = os.environ.get("WA_BACKUP_KEY", "pyezen_wa_backup")
+
+class WhatsAppAuthBackupRequest(BaseModel):
+    files: dict
+
+@app.post("/api/whatsapp/auth-backup", tags=["WhatsApp"])
+def save_whatsapp_auth_backup(req: WhatsAppAuthBackupRequest, key: str = "", db: Session = Depends(get_db)):
+    if key != WA_BACKUP_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    payload = json.dumps(req.files)
+    row = db.query(models.WhatsAppAuthBackup).filter(models.WhatsAppAuthBackup.id == "default").first()
+    if not row:
+        row = models.WhatsAppAuthBackup(id="default", payload_json=payload, updated_at=datetime.utcnow())
+        db.add(row)
+    else:
+        row.payload_json = payload
+        row.updated_at = datetime.utcnow()
+    db.commit()
+    return {"status": "saved", "files": len(req.files)}
+
+@app.get("/api/whatsapp/auth-backup", tags=["WhatsApp"])
+def get_whatsapp_auth_backup(key: str = "", db: Session = Depends(get_db)):
+    if key != WA_BACKUP_KEY:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    row = db.query(models.WhatsAppAuthBackup).filter(models.WhatsAppAuthBackup.id == "default").first()
+    if not row:
+        return {"files": {}}
+    return {"files": json.loads(row.payload_json), "updated_at": row.updated_at.isoformat() + "Z" if row.updated_at else None}
 
 @app.get("/whatsapp/qr", response_class=HTMLResponse, tags=["WhatsApp"])
 def whatsapp_qr_page():

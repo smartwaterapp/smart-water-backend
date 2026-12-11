@@ -61,3 +61,11 @@ class FirmwareRelease(Base):
     sha256 = Column(String, nullable=False)
     binary_data = Column(LargeBinary, nullable=False)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class WhatsAppAuthBackup(Base):
+    __tablename__ = "whatsapp_auth_backup"
+
+    id = Column(String, primary_key=True, index=True)
+    payload_json = Column(String, nullable=False)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow)

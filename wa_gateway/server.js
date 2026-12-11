@@ -40,8 +40,63 @@ function checkAndResetDailyQuota() {
   }
 }
 
+const BACKUP_URL = (process.env.BACKUP_URL || 'https://smart-water-backend-lunv.onrender.com').replace(/\/$/, '');
+const BACKUP_KEY = process.env.WA_BACKUP_KEY || 'pyezen_wa_backup';
+let backupTimer = null;
+let authRestored = false;
+
+async function restoreAuthFromBackend() {
+  if (authRestored) return;
+  authRestored = true;
+  const credsPath = path.join(AUTH_DIR, 'creds.json');
+  if (fs.existsSync(credsPath)) return;
+  try {
+    const res = await fetch(`${BACKUP_URL}/api/whatsapp/auth-backup?key=${encodeURIComponent(BACKUP_KEY)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const files = data.files || {};
+    const names = Object.keys(files);
+    if (names.length === 0) return;
+    for (const name of names) {
+      if (name.includes('/') || name.includes('\\') || name.includes('..')) continue;
+      fs.writeFileSync(path.join(AUTH_DIR, name), Buffer.from(files[name], 'base64'));
+    }
+    console.log(`[PyezPulse Gateway] Restored ${names.length} auth files from backend backup.`);
+  } catch (err) {
+    console.error('[PyezPulse Gateway] Auth restore skipped:', err.message);
+  }
+}
+
+async function backupAuthToBackend() {
+  try {
+    if (!fs.existsSync(AUTH_DIR)) return;
+    const files = {};
+    for (const name of fs.readdirSync(AUTH_DIR)) {
+      const full = path.join(AUTH_DIR, name);
+      if (fs.statSync(full).isFile()) {
+        files[name] = fs.readFileSync(full).toString('base64');
+      }
+    }
+    if (!files['creds.json']) return;
+    await fetch(`${BACKUP_URL}/api/whatsapp/auth-backup?key=${encodeURIComponent(BACKUP_KEY)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files })
+    });
+    console.log(`[PyezPulse Gateway] Backed up ${Object.keys(files).length} auth files to backend.`);
+  } catch (err) {
+    console.error('[PyezPulse Gateway] Auth backup failed:', err.message);
+  }
+}
+
+function scheduleAuthBackup() {
+  if (backupTimer) clearTimeout(backupTimer);
+  backupTimer = setTimeout(backupAuthToBackend, 5000);
+}
+
 async function startWhatsAppSocket() {
   try {
+    await restoreAuthFromBackend();
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     const { version } = await fetchLatestBaileysVersion();
 
@@ -53,7 +108,10 @@ async function startWhatsAppSocket() {
       browser: ['Ubuntu', 'Chrome', '20.0.04']
     });
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', async () => {
+      await saveCreds();
+      scheduleAuthBackup();
+    });
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
